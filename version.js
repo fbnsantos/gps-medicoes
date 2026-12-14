@@ -1,6 +1,9 @@
 /* Registo de versões. Para lançar uma atualização: acrescenta uma entrada
    NO TOPO de APP_CHANGELOG (a primeira é a versão atual) e faz deploy. */
 self.APP_CHANGELOG = [
+  { version: '1.1.1', date: '2026-12-14', changes: [
+    'Ícone próprio da app (pin GPS), distinto de outras apps'
+  ]},
   { version: '1.1.0', date: '2026-12-14', changes: [
     'Aplicação instalável (ícones corrigidos)',
     'Aviso e atualização quando existe nova versão no servidor',
