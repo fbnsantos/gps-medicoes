@@ -1,0 +1,22 @@
+
+{
+  "id": "./",
+  "name": "GPS & Medições",
+  "short_name": "GPS Medições",
+  "description": "Registo de coordenadas GPS e medições no terreno",
+  "lang": "pt-PT",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f5f3",
+  "theme_color": "#145b48",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
