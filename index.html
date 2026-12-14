@@ -1,0 +1,257 @@
+
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#145b48">
+<meta name="description" content="Registo de coordenadas GPS e medições no terreno.">
+<title>GPS & Medições</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f3;color:#19352c;font-family:Arial,sans-serif}
+header{background:#145b48;color:white;padding:22px;text-align:center}
+main{max-width:650px;margin:auto;padding:15px}
+.card{background:white;border-radius:13px;padding:17px;margin-bottom:14px;box-shadow:0 2px 8px #0000000c}
+h2{font-size:17px;margin:0 0 15px}
+label{display:block;font-size:13px;margin:10px 0 5px}
+input,textarea,select{width:100%;padding:12px;border:1px solid #ccd8d1;border-radius:8px;font-size:15px;background:white}
+button{border:0;border-radius:9px;padding:13px;font-size:14px;font-weight:bold;cursor:pointer}
+.primary{background:#176c52;color:white;width:100%}
+.secondary{background:#e5eee9;color:#145b48}
+.actions{display:flex;gap:8px;margin-top:12px}
+.actions button{flex:1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.status{font-size:12px;color:#527065;margin-top:8px}
+.record{background:#f1f6f3;padding:13px;border-radius:9px;margin:10px 0;font-size:13px;overflow-wrap:anywhere}
+.record button{margin-top:8px}
+footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
+</style>
+</head>
+<body>
+<header>
+<h1>📍 GPS & Medições</h1>
+<p>Registo de dados no terreno</p>
+</header>
+<main>
+<section class="card">
+<h2>01 · Projeto</h2>
+<label>Nome do projeto</label>
+<input id="project" placeholder="Nome do levantamento">
+<label>Operador</label>
+<input id="operator" placeholder="Nome">
+</section>
+
+<section class="card">
+<h2>02 · Coordenadas GPS</h2>
+<button class="primary" id="gps">◎ CAPTURAR GPS</button>
+<div class="grid">
+<div><label>Latitude</label><input id="lat" type="number" step="any"></div>
+<div><label>Longitude</label><input id="lon" type="number" step="any"></div>
+<div><label>Altitude (m)</label><input id="alt" readonly></div>
+<div><label>Precisão (m)</label><input id="accuracy" readonly></div>
+</div>
+<p class="status" id="gpsstatus">A aguardar localização.</p>
+</section>
+
+<section class="card">
+<h2>03 · Medições</h2>
+<label>Descrição</label>
+<input id="description" placeholder="Ex.: Distância, cota, temperatura">
+<div class="grid">
+<div><label>Valor</label><input id="value" type="number" step="any"></div>
+<div><label>Unidade</label>
+<select id="unit">
+<option>m</option><option>cm</option><option>mm</option>
+<option>km</option><option>m²</option><option>°C</option>
+<option>°</option><option>kg</option><option>un</option>
+</select></div>
+</div>
+<label>Observações</label>
+<textarea id="notes" rows="3"></textarea>
+<button class="primary" id="save" style="margin-top:14px">＋ GUARDAR REGISTO</button>
+</section>
+
+<section class="card">
+<h2>04 · Registos</h2>
+<p id="count" class="status">0 registos</p>
+<div id="records"></div>
+<div class="actions">
+<button class="primary" id="txt">↓ EXPORTAR TXT</button>
+<button class="secondary" id="csv">↓ EXPORTAR CSV</button>
+</div>
+<button class="secondary" id="backup" style="width:100%;margin-top:9px">↓ CÓPIA DE SEGURANÇA JSON</button>
+<button class="secondary" id="install" style="width:100%;margin-top:9px" hidden>INSTALAR APLICAÇÃO</button>
+<button class="secondary" id="clear" style="width:100%;margin-top:9px">LIMPAR REGISTOS</button>
+<p class="status" id="storage">Dados guardados no dispositivo.</p>
+</section>
+</main>
+<footer>GPS & Medições · Aplicação de campo</footer>
+
+<script>
+const $=id=>document.getElementById(id);
+const KEY='gps_medicoes_pwa_v1';
+let data=[];
+let deferredInstall=null;
+let altitude=null,accuracy=null;
+
+try{data=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(data))data=[]}catch(e){data=[]}
+
+function persist(){
+ try{
+ localStorage.setItem(KEY,JSON.stringify(data));
+ $('storage').textContent='✓ Dados guardados no dispositivo.';
+ }catch(e){$('storage').textContent='Erro ao guardar dados.'}
+}
+
+function captureGPS(){
+ if(!navigator.geolocation){$('gpsstatus').textContent='GPS não suportado.';return}
+ $('gps').disabled=true;
+ $('gps').textContent='A procurar GPS...';
+ navigator.geolocation.getCurrentPosition(pos=>{
+  $('lat').value=pos.coords.latitude;
+  $('lon').value=pos.coords.longitude;
+  altitude=pos.coords.altitude;
+  accuracy=pos.coords.accuracy;
+  $('alt').value=altitude==null?'':altitude.toFixed(2);
+  $('accuracy').value=accuracy.toFixed(1);
+  $('gpsstatus').textContent='✓ Posição capturada';
+  $('gps').disabled=false;
+  $('gps').textContent='◎ ATUALIZAR GPS';
+ },err=>{
+  $('gpsstatus').textContent='Não foi possível obter GPS. Verifique as permissões.';
+  $('gps').disabled=false;
+  $('gps').textContent='TENTAR NOVAMENTE';
+ },{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+}
+
+function save(){
+ const lat=Number($('lat').value),lon=Number($('lon').value);
+ const value=$('value').value;
+ const description=$('description').value.trim();
+ if($('lat').value===''||$('lon').value===''||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){
+  alert('Introduza coordenadas GPS válidas.');return;
+ }
+ if(value===''||!Number.isFinite(Number(value))){alert('Introduza uma medição válida.');return}
+ if(!description){alert('Indique a descrição da medição.');return}
+ const now=new Date();
+ data.push({
+  id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),
+  project:$('project').value,
+  operator:$('operator').value,
+  lat,lon,altitude,accuracy,
+  description,value:Number(value),
+  unit:$('unit').value,
+  notes:$('notes').value,
+  date:now.toLocaleString('pt-PT'),
+  iso:now.toISOString()
+ });
+ persist();render();
+ $('description').value='';
+ $('value').value='';
+ $('notes').value='';
+}
+
+function render(){
+ $('count').textContent=data.length+' registos';
+ $('records').innerHTML='';
+ data.slice().reverse().forEach((r,i)=>{
+  const div=document.createElement('div');
+  div.className='record';
+  const title=document.createElement('strong');
+  title.textContent='Ponto '+(data.length-i)+' · '+r.description;
+  const details=document.createElement('p');
+  details.textContent='Valor: '+r.value+' '+r.unit+
+   '\nLatitude: '+r.lat+'\nLongitude: '+r.lon+
+   '\nAltitude: '+(r.altitude??'N/D')+
+   '\nPrecisão: '+(r.accuracy??'N/D')+
+   '\nData: '+r.date+
+   '\nObservações: '+(r.notes||'—');
+  details.style.whiteSpace='pre-line';
+  const del=document.createElement('button');
+  del.className='secondary';
+  del.textContent='Eliminar';
+  del.onclick=()=>{
+   if(confirm('Eliminar este registo?')){
+    data=data.filter(x=>x.id!==r.id);
+    persist();render();
+   }
+  };
+  div.append(title,details,del);
+  $('records').appendChild(div);
+ });
+}
+
+function download(content,name,type){
+ const blob=new Blob(['\uFEFF',content],{type:type+';charset=utf-8'});
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement('a');
+ a.href=url;a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+
+function exportTXT(){
+ if(!data.length){alert('Não existem registos.');return}
+ let t='GPS & MEDIÇÕES\n========================\n';
+ t+='Projeto: '+$('project').value+'\nOperador: '+$('operator').value+'\n\n';
+ data.forEach((r,i)=>{
+  t+='PONTO '+(i+1)+'\n';
+  t+='Data: '+r.date+'\n';
+  t+='Latitude: '+r.lat+'\nLongitude: '+r.lon+'\n';
+  t+='Altitude: '+(r.altitude??'N/D')+'\n';
+  t+='Precisão GPS: '+(r.accuracy??'N/D')+'\n';
+  t+='Medição: '+r.description+'\n';
+  t+='Valor: '+r.value+' '+r.unit+'\n';
+  t+='Observações: '+(r.notes||'—')+'\n';
+  t+='------------------------\n';
+ });
+ download(t,'registo_gps_medicoes.txt','text/plain');
+}
+
+function exportCSV(){
+ if(!data.length){alert('Não existem registos.');return}
+ const cols=['Projeto','Operador','Data','Latitude','Longitude','Altitude','Precisao','Descricao','Valor','Unidade','Observacoes'];
+ const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const rows=data.map(r=>[r.project,r.operator,r.date,r.lat,r.lon,r.altitude,r.accuracy,r.description,r.value,r.unit,r.notes].map(q).join(';'));
+ download([cols.join(';'),...rows].join('\r\n'),'registo_gps_medicoes.csv','text/csv');
+}
+
+function backup(){
+ download(JSON.stringify(data,null,2),'backup_gps_medicoes.json','application/json');
+}
+
+$('gps').onclick=captureGPS;
+$('save').onclick=save;
+$('txt').onclick=exportTXT;
+$('csv').onclick=exportCSV;
+$('backup').onclick=backup;
+$('clear').onclick=()=>{
+ if(confirm('Eliminar TODOS os registos? Esta operação não pode ser desfeita.')){
+  data=[];persist();render();
+ }
+};
+
+window.addEventListener('beforeinstallprompt',e=>{
+ e.preventDefault();deferredInstall=e;
+ $('install').hidden=false;
+});
+$('install').onclick=async()=>{
+ if(!deferredInstall)return;
+ deferredInstall.prompt();
+ await deferredInstall.userChoice;
+ deferredInstall=null;
+ $('install').hidden=true;
+};
+
+if('serviceWorker' in navigator){
+ window.addEventListener('load',()=>{
+  navigator.serviceWorker.register('./service-worker.js')
+   .catch(()=>{$('storage').textContent='Aplicação disponível, mas sem modo offline.'});
+ });
+}
+render();
+</script>
+</body>
+</html>
