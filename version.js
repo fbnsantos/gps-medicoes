@@ -1,0 +1,11 @@
+/* Registo de versões. Para lançar uma atualização: acrescenta uma entrada
+   NO TOPO de APP_CHANGELOG (a primeira é a versão atual) e faz deploy. */
+self.APP_CHANGELOG = [
+  { version: '1.1.0', date: '2026-12-14', changes: [
+    'Aplicação instalável (ícones corrigidos)',
+    'Aviso e atualização quando existe nova versão no servidor',
+    'Registo de versões na aplicação'
+  ]},
+  { version: '1.0.0', date: '2026-01-01', changes: ['Versão inicial'] }
+];
+self.APP_VERSION = self.APP_CHANGELOG[0].version;
