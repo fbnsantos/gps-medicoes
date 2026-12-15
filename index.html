@@ -15,6 +15,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:#f1f5f3;color:#19352c;font-family:Arial,sans-serif}
+h1 small{font-size:12px;font-weight:normal;opacity:.8;margin-left:4px}
 header{background:#145b48;color:white;padding:22px;text-align:center}
 main{max-width:650px;margin:auto;padding:15px}
 .card{background:white;border-radius:13px;padding:17px;margin-bottom:14px;box-shadow:0 2px 8px #0000000c}
@@ -39,7 +40,7 @@ footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
 </head>
 <body>
 <header>
-<h1>📍 GPS & Medições</h1>
+<h1>📍 GPS & Medições <small id="hver"></small></h1>
 <p>Registo de dados no terreno</p>
 </header>
 <main>
@@ -266,6 +267,7 @@ $('install').onclick=async()=>{
 };
 
 $('verbtn').textContent='Versão '+APP_VERSION;
+$('hver').textContent='v'+APP_VERSION;
 $('verbtn').onclick=()=>{
  const l=$('log');
  l.innerHTML=APP_CHANGELOG.map(v=>'<b>'+v.version+'</b> · '+v.date+'<ul>'+v.changes.map(c=>'<li>'+c+'</li>').join('')+'</ul>').join('');
