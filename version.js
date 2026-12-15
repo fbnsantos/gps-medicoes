@@ -1,6 +1,11 @@
 /* Registo de versões. Para lançar uma atualização: acrescenta uma entrada
    NO TOPO de APP_CHANGELOG (a primeira é a versão atual) e faz deploy. */
 self.APP_CHANGELOG = [
+  { version: '1.3.0', date: '2026-12-15', changes: [
+    'Rastreio do trator com o GPS do telemóvel e trajeto no mapa (Leaflet)',
+    'Trajetos guardados, retoma após fecho, exportação GPX e GeoJSON',
+    'Registos de medição aparecem no mapa; mapa em cache para uso offline'
+  ]},
   { version: '1.2.6', date: '2026-12-15', changes: [
     'QiLink: removido o botão GUARDAR NOME (o nome define-se ao emparelhar ou em qivolt.com/qilink)'
   ]},

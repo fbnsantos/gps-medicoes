@@ -10,6 +10,8 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="version.js"></script>
 <style>
 *{box-sizing:border-box}
@@ -36,6 +38,12 @@ button{border:0;border-radius:9px;padding:13px;font-size:14px;font-weight:bold;c
 #update button{background:#fff;color:#145b48;padding:9px 14px}
 #log{text-align:left;max-width:420px;margin:10px auto 0;font-size:12px}
 footer button{background:none;color:#176c52;text-decoration:underline;padding:4px;font-size:12px;font-weight:normal}
+#map{height:340px;border-radius:10px;margin-top:10px;background:#dfe9e4}
+.tractor{font-size:24px;line-height:28px;text-align:center;filter:drop-shadow(0 1px 2px #0006)}
+.chk{display:flex;gap:8px;align-items:center;margin-top:10px}
+.chk input{width:auto;padding:0}
+.trk{background:#f1f6f3;padding:12px;border-radius:9px;margin:8px 0;font-size:13px}
+.trk .actions button{padding:9px;font-size:12px}
 footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
 </style>
 </head>
@@ -84,8 +92,31 @@ footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
 <button class="primary" id="save" style="margin-top:14px">＋ GUARDAR REGISTO</button>
 </section>
 
+<section class="card" id="trkcard">
+<h2>04 · Rastreio do trator</h2>
+<label for="trkname">Nome do trajeto</label>
+<input id="trkname" maxlength="80" placeholder="Ex.: Parcela Norte – lavra">
+<div class="actions">
+<button class="primary" id="trkstart">▶ INICIAR RASTREIO</button>
+<button class="secondary" id="trkpause" hidden>⏸ PAUSAR</button>
+<button class="secondary" id="trkstop" hidden>■ TERMINAR</button>
+</div>
+<div class="grid" style="margin-top:12px">
+<div><label>Distância</label><input id="trkdist" readonly value="0,00 km"></div>
+<div><label>Tempo</label><input id="trktime" readonly value="00:00:00"></div>
+<div><label>Velocidade</label><input id="trkspeed" readonly value="—"></div>
+<div><label>Pontos · precisão</label><input id="trkpts" readonly value="0"></div>
+</div>
+<label class="chk"><input type="checkbox" id="trkwake" checked> Manter o ecrã ligado durante o rastreio</label>
+<p class="status" id="trkstatus">Toque em INICIAR para gravar o trajeto com o GPS do telemóvel.</p>
+<div id="map"></div>
+<div class="actions"><button class="secondary" id="trkfollow">◎ SEGUIR POSIÇÃO</button><button class="secondary" id="trkfit">⤢ VER TRAJETO</button></div>
+<h2 style="margin-top:18px">Trajetos guardados</h2>
+<div id="trklist"></div>
+</section>
+
 <section class="card">
-<h2>04 · Registos</h2>
+<h2>05 · Registos</h2>
 <p id="count" class="status">0 registos</p>
 <div id="records"></div>
 <div class="actions">
@@ -98,7 +129,7 @@ footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
 <p class="status" id="storage">Dados guardados no dispositivo.</p>
 </section>
 <section class="card" id="qlcard">
-<h2>05 · Ligação a outros dispositivos (QiLink)</h2>
+<h2>06 · Ligação a outros dispositivos (QiLink)</h2>
 <p class="status" id="qlstatus">Sincronize registos diretamente entre os seus dispositivos, sem servidor de dados.</p>
 <label for="qlname">Nome deste dispositivo <span class="status">(escolhido ao emparelhar; para mudar depois use qivolt.com/qilink → Rename)</span></label>
 <input id="qlname" maxlength="60" placeholder="Ex.: Telemóvel do campo">
@@ -181,6 +212,7 @@ function save(){
 
 function render(){
  $('count').textContent=data.length+' registos';
+ if(typeof drawRecordMarkers==='function')drawRecordMarkers();
  $('records').innerHTML='';
  data.slice().reverse().forEach((r,i)=>{
   const div=document.createElement('div');
@@ -315,6 +347,238 @@ if('serviceWorker' in navigator){
   }).catch(()=>{$('storage').textContent='Aplicação disponível, mas sem modo offline.'});
  });
 }
+
+/* ---------- Rastreio do trator: GPS do telemóvel + trajeto no Leaflet ---------- */
+const TRK_KEY='gps_medicoes_tracks_v1',TRK_ACTIVE='gps_medicoes_trk_active';
+const TRK_MAXACC=30,TRK_MIN=3,TRK_MAXSPEED=45; /* ignora precisão pior que 30 m, passos < 3 m e saltos > 162 km/h */
+let tracks=[];
+try{tracks=JSON.parse(localStorage.getItem(TRK_KEY)||'[]');if(!Array.isArray(tracks))tracks=[]}catch(e){tracks=[]}
+let cur=null,shown=null,watchId=null,wakeLock=null,tick=null,map=null,follow=true,lastSave=0;
+let trackGroup=null,liveLine=null,posMarker=null,accCircle=null,recGroup=null,lastPos=null,lastSpeed=null;
+
+const pad2=n=>String(n).padStart(2,'0');
+const fmtTime=ms=>{const t=Math.floor(ms/1000);return pad2(Math.floor(t/3600))+':'+pad2(Math.floor(t/60)%60)+':'+pad2(t%60)};
+const fmtKm=m=>(m/1000).toFixed(2).replace('.',',')+' km';
+function hav(a,b){
+ const R=6371000,r=x=>x*Math.PI/180,dLat=r(b[0]-a[0]),dLon=r(b[1]-a[1]);
+ const h=Math.sin(dLat/2)**2+Math.cos(r(a[0]))*Math.cos(r(b[0]))*Math.sin(dLon/2)**2;
+ return 2*R*Math.asin(Math.sqrt(h));
+}
+const elapsedOf=t=>t.elapsed+(t.since?Date.now()-t.since:0);
+const countPts=t=>t.segments.reduce((n,s)=>n+s.length,0);
+function saveTracks(force){
+ const now=Date.now();
+ if(!force&&now-lastSave<5000)return;
+ lastSave=now;
+ try{localStorage.setItem(TRK_KEY,JSON.stringify(tracks))}catch(e){$('trkstatus').textContent='Aviso: não foi possível guardar o trajeto (armazenamento cheio). Exporte-o já.'}
+}
+
+/* --- mapa --- */
+function initMap(){
+ if(map)return true;
+ if(!window.L){return false}
+ map=L.map('map',{zoomControl:true}).setView([39.5,-8],6);
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap',crossOrigin:true}).addTo(map);
+ trackGroup=L.featureGroup().addTo(map);
+ recGroup=L.featureGroup().addTo(map);
+ map.on('dragstart',()=>{follow=false;$('trkfollow').textContent='◎ SEGUIR POSIÇÃO'});
+ drawRecordMarkers();
+ if(shown)showTrack(shown,true);
+ setTimeout(()=>map.invalidateSize(),200);
+ return true;
+}
+function drawRecordMarkers(){
+ if(!map||!recGroup)return;
+ recGroup.clearLayers();
+ data.forEach(r=>{
+  if(!Number.isFinite(r.lat)||!Number.isFinite(r.lon))return;
+  const el=document.createElement('div');
+  const b=document.createElement('b');b.textContent=r.description+': '+r.value+' '+r.unit;
+  const d=document.createElement('div');d.textContent=r.date||'';
+  el.append(b,d);
+  L.circleMarker([r.lat,r.lon],{radius:6,color:'#145b48',weight:2,fillColor:'#fff',fillOpacity:1}).bindPopup(el).addTo(recGroup);
+ });
+}
+function showTrack(t,fit){
+ shown=t;
+ if(!map)return;
+ trackGroup.clearLayers();liveLine=null;
+ t.segments.forEach((seg,i)=>{
+  if(!seg.length)return;
+  const line=L.polyline(seg.map(p=>[p[0],p[1]]),{color:'#e8590c',weight:5,opacity:.9}).addTo(trackGroup);
+  if(cur===t&&i===t.segments.length-1)liveLine=line;
+ });
+ const first=t.segments.find(s=>s.length),all=t.segments.filter(s=>s.length);
+ if(first)L.circleMarker([first[0][0],first[0][1]],{radius:7,color:'#fff',weight:2,fillColor:'#2f9e44',fillOpacity:1}).bindTooltip('Início').addTo(trackGroup);
+ if(all.length&&cur!==t){const ls=all[all.length-1],p=ls[ls.length-1];L.circleMarker([p[0],p[1]],{radius:7,color:'#fff',weight:2,fillColor:'#e03131',fillOpacity:1}).bindTooltip('Fim').addTo(trackGroup)}
+ if(fit&&trackGroup.getLayers().length){const bd=trackGroup.getBounds();if(bd.isValid())map.fitBounds(bd,{padding:[30,30],maxZoom:18})}
+ updateStats();
+}
+function updateMarker(ll,acc){
+ if(!map)return;
+ if(!posMarker){
+  posMarker=L.marker(ll,{icon:L.divIcon({html:'🚜',className:'tractor',iconSize:[28,28],iconAnchor:[14,14]}),zIndexOffset:1000}).addTo(map);
+  accCircle=L.circle(ll,{radius:acc,color:'#1971c2',weight:1,fillOpacity:.08}).addTo(map);
+ }else{posMarker.setLatLng(ll);accCircle.setLatLng(ll).setRadius(acc)}
+}
+
+/* --- estado e estatísticas --- */
+function updateStats(){
+ const t=cur||shown;
+ if(!t){$('trkdist').value='0,00 km';$('trktime').value='00:00:00';$('trkspeed').value='—';$('trkpts').value='0';return}
+ $('trkdist').value=fmtKm(t.distance);
+ $('trktime').value=fmtTime(elapsedOf(t));
+ $('trkspeed').value=cur&&cur.since&&lastSpeed!=null?lastSpeed.toFixed(1).replace('.',',')+' km/h':'—';
+ $('trkpts').value=countPts(t)+(lastPos&&cur&&cur.since?' · ±'+Math.round(lastPos.acc)+' m':'');
+}
+function setUI(){
+ const running=!!(cur&&cur.since),paused=!!(cur&&!cur.since);
+ $('trkstart').hidden=running;
+ $('trkstart').textContent=paused?'▶ RETOMAR':'▶ INICIAR RASTREIO';
+ $('trkpause').hidden=!running;
+ $('trkstop').hidden=!cur;
+ $('trkname').disabled=!!cur;
+}
+
+/* --- ecrã ligado (o rastreio só corre com a app visível) --- */
+async function setWake(on){
+ try{
+  if(on&&$('trkwake').checked&&'wakeLock' in navigator&&!wakeLock){
+   wakeLock=await navigator.wakeLock.request('screen');
+   wakeLock.addEventListener('release',()=>{wakeLock=null});
+  }else if(!on&&wakeLock){await wakeLock.release();wakeLock=null}
+ }catch(e){wakeLock=null}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cur&&cur.since)setWake(true)});
+
+/* --- gravação --- */
+function onPos(p){
+ const c=p.coords,ll=[c.latitude,c.longitude];
+ lastPos={ll,acc:c.accuracy};
+ if(map){
+  updateMarker(ll,c.accuracy);
+  if(follow)map.setView(ll,Math.max(map.getZoom(),16),{animate:true});
+ }
+ if(!cur||!cur.since)return;
+ if(c.accuracy>TRK_MAXACC){$('trkstatus').textContent='Sinal GPS fraco (±'+Math.round(c.accuracy)+' m): a aguardar melhor precisão…';updateStats();return}
+ const seg=cur.segments[cur.segments.length-1],last=seg[seg.length-1];
+ let spd=c.speed!=null&&c.speed>=0?c.speed*3.6:null;
+ if(last){
+  const d=hav([last[0],last[1]],ll),dt=(p.timestamp-last[2])/1000;
+  if(d<TRK_MIN)return;
+  if(dt>0&&d/dt>TRK_MAXSPEED)return;
+  cur.distance+=d;
+  if(spd==null&&dt>0)spd=d/dt*3.6;
+ }
+ lastSpeed=spd;
+ seg.push([+ll[0].toFixed(7),+ll[1].toFixed(7),p.timestamp,Math.round(c.accuracy),spd==null?null:+spd.toFixed(1)]);
+ if(map){
+  if(!liveLine)liveLine=L.polyline([],{color:'#e8590c',weight:5,opacity:.9}).addTo(trackGroup);
+  liveLine.addLatLng(ll);
+ }
+ $('trkstatus').textContent='● A gravar…';
+ saveTracks(false);updateStats();
+}
+function onErr(e){
+ if(e.code===1){$('trkstatus').textContent='Permissão de localização recusada. Ative-a nas definições do navegador e retome.';pauseTrack()}
+ else $('trkstatus').textContent='Sem sinal GPS neste momento ('+(e.message||'erro')+'). A tentar de novo…';
+}
+function startTrack(){
+ if(!navigator.geolocation){$('trkstatus').textContent='GPS não suportado neste dispositivo.';return}
+ if(!cur){
+  cur={id:(crypto.randomUUID?crypto.randomUUID():String(Date.now())),
+   name:$('trkname').value.trim()||('Trajeto '+new Date().toLocaleString('pt-PT')),
+   created:Date.now(),segments:[],distance:0,elapsed:0,since:null,status:'running'};
+  tracks.push(cur);
+ }
+ cur.segments.push([]);cur.since=Date.now();cur.status='running';
+ localStorage.setItem(TRK_ACTIVE,cur.id);
+ follow=true;$('trkfollow').textContent='◎ A SEGUIR';
+ initMap();
+ showTrack(cur,false);
+ watchId=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+ clearInterval(tick);tick=setInterval(updateStats,1000);
+ setWake(true);setUI();saveTracks(true);
+ $('trkstatus').textContent='A procurar sinal GPS…';
+}
+function pauseTrack(){
+ if(!cur||!cur.since)return;
+ if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null}
+ cur.elapsed+=Date.now()-cur.since;cur.since=null;cur.status='paused';
+ cur.segments=cur.segments.filter(s=>s.length);
+ clearInterval(tick);setWake(false);setUI();updateStats();saveTracks(true);
+ $('trkstatus').textContent='Em pausa. Toque em RETOMAR para continuar o mesmo trajeto.';
+}
+function stopTrack(){
+ if(!cur)return;
+ pauseTrack();
+ const t=cur;cur=null;
+ localStorage.removeItem(TRK_ACTIVE);
+ t.status='done';t.ended=Date.now();
+ if(!countPts(t)){tracks=tracks.filter(x=>x!==t);shown=null;if(map)trackGroup.clearLayers();$('trkstatus').textContent='Trajeto vazio descartado (sem pontos GPS).'}
+ else{$('trkstatus').textContent='✓ Trajeto guardado: '+fmtKm(t.distance)+' em '+fmtTime(t.elapsed)+'.';showTrack(t,true)}
+ $('trkname').value='';
+ saveTracks(true);setUI();updateStats();renderTracks();
+}
+
+/* --- exportação --- */
+function rawDownload(content,name,type){
+ const url=URL.createObjectURL(new Blob([content],{type}));
+ const a=document.createElement('a');a.href=url;a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+const slug=s=>String(s).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,50)||'trajeto';
+function toGPX(t){
+ const esc=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
+ let x='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GPS &amp; Medicoes" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>'+esc(t.name)+'</name>\n';
+ t.segments.forEach(s=>{x+='<trkseg>\n';s.forEach(p=>{x+='<trkpt lat="'+p[0]+'" lon="'+p[1]+'"><time>'+new Date(p[2]).toISOString()+'</time></trkpt>\n'});x+='</trkseg>\n'});
+ return x+'</trk>\n</gpx>\n';
+}
+function toGeoJSON(t){
+ return JSON.stringify({type:'Feature',properties:{name:t.name,distance_m:Math.round(t.distance),duration_s:Math.round(t.elapsed/1000),start:new Date(t.created).toISOString()},
+  geometry:{type:'MultiLineString',coordinates:t.segments.filter(s=>s.length).map(s=>s.map(p=>[p[1],p[0]]))}},null,1);
+}
+function renderTracks(){
+ const box=$('trklist');box.innerHTML='';
+ const done=tracks.filter(t=>t!==cur).slice().reverse();
+ if(!done.length){const p=document.createElement('p');p.className='status';p.textContent='Ainda não há trajetos guardados.';box.appendChild(p);return}
+ done.forEach(t=>{
+  const row=document.createElement('div');row.className='trk';
+  const h=document.createElement('strong');h.textContent=t.name;
+  const d=document.createElement('div');d.textContent=new Date(t.created).toLocaleString('pt-PT')+' · '+fmtKm(t.distance)+' · '+fmtTime(t.elapsed)+' · '+countPts(t)+' pontos';
+  const a=document.createElement('div');a.className='actions';
+  const mk=(label,fn)=>{const b=document.createElement('button');b.className='secondary';b.textContent=label;b.onclick=fn;a.appendChild(b)};
+  mk('VER',()=>{initMap();showTrack(t,true);$('map').scrollIntoView({behavior:'smooth',block:'center'})});
+  mk('GPX',()=>rawDownload(toGPX(t),slug(t.name)+'.gpx','application/gpx+xml'));
+  mk('GEOJSON',()=>rawDownload(toGeoJSON(t),slug(t.name)+'.geojson','application/geo+json'));
+  mk('ELIMINAR',()=>{if(confirm('Eliminar o trajeto "'+t.name+'"?')){tracks=tracks.filter(x=>x!==t);if(shown===t){shown=null;if(map)trackGroup.clearLayers()}saveTracks(true);renderTracks();updateStats()}});
+  row.append(h,d,a);box.appendChild(row);
+ });
+}
+$('trkstart').onclick=startTrack;
+$('trkpause').onclick=pauseTrack;
+$('trkstop').onclick=()=>{if(confirm('Terminar e guardar este trajeto?'))stopTrack()};
+$('trkwake').onchange=()=>setWake(!!(cur&&cur.since));
+$('trkfollow').onclick=()=>{
+ follow=true;$('trkfollow').textContent='◎ A SEGUIR';
+ if(lastPos&&map)map.setView(lastPos.ll,Math.max(map.getZoom(),16));
+ else if(navigator.geolocation)navigator.geolocation.getCurrentPosition(p=>{lastPos={ll:[p.coords.latitude,p.coords.longitude],acc:p.coords.accuracy};if(initMap()){updateMarker(lastPos.ll,lastPos.acc);map.setView(lastPos.ll,16)}},()=>{$('trkstatus').textContent='Não foi possível obter a posição.'},{enableHighAccuracy:true,timeout:20000});
+};
+$('trkfit').onclick=()=>{if(initMap()&&shown)showTrack(shown,true)};
+window.addEventListener('pagehide',()=>{if(cur&&cur.since){cur.elapsed+=Date.now()-cur.since;cur.since=null;cur.status='paused'}saveTracks(true)});
+window.addEventListener('load',()=>{
+ if(!initMap()){$('trkstatus').textContent='Mapa indisponível sem ligação à internet; o trajeto continua a ser gravado e pode ser exportado.'}
+ window.addEventListener('resize',()=>map&&map.invalidateSize());
+});
+window.addEventListener('online',()=>{if(initMap()&&shown)showTrack(shown,false)});
+/* trajeto que ficou em curso quando a página foi fechada: fica em pausa, pronto a retomar */
+{
+ const id=localStorage.getItem(TRK_ACTIVE);
+ const open=tracks.find(t=>t.id===id);
+ if(open){cur=open;cur.since=null;cur.status='paused';shown=open;$('trkstatus').textContent='Trajeto "'+open.name+'" interrompido ao fechar a app. Toque em RETOMAR para continuar.'}
+ else shown=tracks.filter(t=>t.status==='done').slice(-1)[0]||null;
+}
+setUI();updateStats();renderTracks();
 
 /* ---------- QiLink: emparelhamento e sincronização entre dispositivos ---------- */
 const QL_NAME='gps_medicoes_qlname';
