@@ -338,22 +338,51 @@ function cleanRecord(r){
   unit:t(r.unit,10),notes:t(r.notes,2000),date:t(r.date,40),iso:t(r.iso,40)};
 }
 function mergeIncoming(list,from){
- if(!Array.isArray(list))return;
+ if(!Array.isArray(list))return {added:0,declined:false};
  const known=new Set(data.map(x=>x.id));
  const fresh=list.filter(validRecord).map(cleanRecord).filter(r=>!known.has(r.id));
- if(!fresh.length){qlMsg('Recebido de '+from+': nada de novo.');return}
- if(!confirm('Receber '+fresh.length+' registo(s) novo(s) de "'+from+'"?'))return;
+ if(!fresh.length){qlMsg('Recebido de '+from+': nada de novo ('+list.length+' registo(s) já existentes).');return {added:0,declined:false}}
+ if(!confirm('Receber '+fresh.length+' registo(s) novo(s) de "'+from+'"?')){qlMsg('Receção de '+from+' recusada.');return {added:0,declined:true}}
  data=data.concat(fresh).sort((a,b)=>String(a.iso).localeCompare(String(b.iso)));
  persist();render();
  qlMsg('✓ '+fresh.length+' registo(s) recebido(s) de '+from+'.');
+ return {added:fresh.length,declined:false};
+}
+let ackWait=null;
+const sendNow=(c,m)=>Promise.resolve().then(()=>c.send(m)); /* send pode ser síncrono (direto) ou devolver promessa (relay) */
+function waitAck(ms){
+ const p=new Promise((res,rej)=>{
+  const t=setTimeout(()=>{ackWait=null;rej(new Error('Sem confirmação do outro dispositivo. A ligação pode ter falhado: verifique se a app está aberta lá.'))},ms);
+  ackWait=m=>{clearTimeout(t);ackWait=null;res(m)};
+ });
+ p.catch(()=>{});return p;
+}
+/* Envia os registos em lotes de 100 (limite de tamanho por mensagem) */
+async function sendRecords(c){
+ const parts=[];for(let i=0;i<data.length;i+=100)parts.push(data.slice(i,i+100));
+ if(!parts.length)parts.push([]);
+ const id=Date.now()+'-'+Math.random().toString(36).slice(2,6);
+ for(const part of parts)await sendNow(c,{type:'gps-records',batch:id,n:parts.length,records:part});
 }
 function bindConn(c){
  qiConn=c;
- c.on('message',m=>{
-  if(m&&m.type==='gps-records')mergeIncoming(m.records,c.peer.name);
-  else if(m&&m.type==='gps-request')c.send({type:'gps-records',records:data});
+ const rx={};
+ c.on('message',async m=>{
+  if(!m||typeof m!=='object')return;
+  if(m.type==='gps-request'){try{await sendRecords(c)}catch(e){qlMsg('Não foi possível enviar: '+e.message)}return}
+  if(m.type==='gps-ack'){if(ackWait)ackWait(m);return}
+  if(m.type==='gps-records'){
+   const b=rx[m.batch]||(rx[m.batch]={list:[],got:0});
+   if(Array.isArray(m.records))b.list.push(...m.records);
+   b.got++;
+   qlMsg('A receber de '+c.peer.name+'… ('+b.got+'/'+(m.n||1)+')');
+   if(b.got<(m.n||1))return;
+   delete rx[m.batch];
+   const r=mergeIncoming(b.list,c.peer.name);
+   try{await sendNow(c,{type:'gps-ack',added:r.added,declined:r.declined})}catch(e){}
+  }
  });
- c.on('close',r=>{if(qiConn===c)qiConn=null;qlMsg(r||'Ligação terminada.');drawPeers(qi.peers)});
+ c.on('close',r=>{if(qiConn===c){qiConn=null;qlMsg(r||'Ligação terminada.')}drawPeers(qi&&qi.peers)});
 }
 function drawPeers(peers){
  const box=$('qlpeers');box.innerHTML='';
@@ -373,8 +402,8 @@ function drawPeers(peers){
    qlMsg('A ligar a '+p.name+'…');
    const c=await qi.connect(p.id);bindConn(c);qlMsg('✓ Ligado a '+p.name+(c.relayed?' (via servidor, cifrado)':''));return c;
   };
-  mk('ENVIAR REGISTOS',async()=>{try{const c=await open();c.send({type:'gps-records',records:data});qlMsg('✓ '+data.length+' registo(s) enviado(s) a '+p.name+'.')}catch(e){qlMsg(e.message)}});
-  mk('PEDIR REGISTOS',async()=>{try{const c=await open();c.send({type:'gps-request'});qlMsg('Pedido enviado a '+p.name+'…')}catch(e){qlMsg(e.message)}});
+  mk('ENVIAR REGISTOS',async()=>{try{const c=await open();const w=waitAck(30000);qlMsg('A enviar '+data.length+' registo(s)…');await sendRecords(c);const a=await w;qlMsg(a.declined?p.name+' recusou os registos.':'✓ '+data.length+' enviado(s) a '+p.name+': '+a.added+' novo(s) aceite(s).')}catch(e){qlMsg(e.message)}});
+  mk('PEDIR REGISTOS',async()=>{try{const c=await open();await sendNow(c,{type:'gps-request'});qlMsg('Pedido enviado a '+p.name+'. A aguardar os registos…')}catch(e){qlMsg(e.message)}});
   row.appendChild(actions);box.appendChild(row);
  });
 }
@@ -391,7 +420,7 @@ async function startQiLink(){
   });
   qi.on('ready',()=>{$('qlpair').hidden=true;qlMsg('✓ Emparelhado e ligado ao QiLink.')});
   qi.on('peers',drawPeers);
-  qi.on('connection',c=>{bindConn(c);qlMsg('Ligação recebida de '+c.peer.name+'.')});
+  qi.on('connection',c=>{bindConn(c);const up=()=>qlMsg('✓ Ligado a '+c.peer.name+(c.relayed?' (via servidor, cifrado)':'')+'. À espera de dados…');if(c.state==='open')up();else{qlMsg('Pedido de ligação de '+c.peer.name+'… a estabelecer.');c.on('open',up)}});
   qi.on('revoked',()=>qlMsg('Este dispositivo foi revogado no QiLink. Volte a emparelhar.'));
   qi.on('error',e=>qlMsg('QiLink: '+e.message));
  }catch(e){
