@@ -16,6 +16,7 @@
 [hidden]{display:none!important}
 body{margin:0;background:#f1f5f3;color:#19352c;font-family:Arial,sans-serif}
 h1 small{font-size:12px;font-weight:normal;opacity:.8;margin-left:4px}
+#hcheck{background:#ffffff26;color:#fff;padding:3px 9px;font-size:14px;border-radius:7px;vertical-align:middle}
 header{background:#145b48;color:white;padding:22px;text-align:center}
 main{max-width:650px;margin:auto;padding:15px}
 .card{background:white;border-radius:13px;padding:17px;margin-bottom:14px;box-shadow:0 2px 8px #0000000c}
@@ -40,7 +41,8 @@ footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
 </head>
 <body>
 <header>
-<h1>📍 GPS & Medições <small id="hver"></small></h1>
+<h1>📍 GPS & Medições <small id="hver"></small> <button id="hcheck" title="Verificar atualizações">↻</button></h1>
+<p id="hmsg" aria-live="polite" style="min-height:1.2em;margin:4px 0 0;font-size:12px"></p>
 <p>Registo de dados no terreno</p>
 </header>
 <main>
@@ -273,6 +275,7 @@ $('verbtn').onclick=()=>{
  l.innerHTML=APP_CHANGELOG.map(v=>'<b>'+v.version+'</b> · '+v.date+'<ul>'+v.changes.map(c=>'<li>'+c+'</li>').join('')+'</ul>').join('');
  l.hidden=!l.hidden;
 };
+$('hcheck').onclick=()=>{$('hmsg').textContent='Verificação indisponível neste navegador ou modo.'};
 if('serviceWorker' in navigator){
  let reloading=false;
  navigator.serviceWorker.addEventListener('controllerchange',()=>{
@@ -284,6 +287,19 @@ if('serviceWorker' in navigator){
  };
  window.addEventListener('load',()=>{
   navigator.serviceWorker.register('./service-worker.js').then(reg=>{
+   $('hcheck').onclick=async()=>{
+    const m=$('hmsg');
+    if(!navigator.onLine){m.textContent='Sem ligação: não é possível verificar.';return}
+    m.textContent='A verificar…';
+    try{
+     await reg.update();
+     if(!reg.waiting&&reg.installing){
+      await new Promise(r=>{const w=reg.installing;w.addEventListener('statechange',()=>{if(w.state==='installed'||w.state==='redundant')r()})});
+     }
+     if(reg.waiting){m.textContent='Nova versão disponível.';offer(reg.waiting)}
+     else m.textContent='✓ Tem a versão mais recente (v'+APP_VERSION+').';
+    }catch(e){m.textContent='Não foi possível verificar agora.'}
+   };
    if(reg.waiting&&navigator.serviceWorker.controller)offer(reg.waiting);
    reg.addEventListener('updatefound',()=>{
     const w=reg.installing;
