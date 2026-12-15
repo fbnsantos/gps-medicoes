@@ -13,6 +13,7 @@
 <script src="version.js"></script>
 <style>
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:#f1f5f3;color:#19352c;font-family:Arial,sans-serif}
 header{background:#145b48;color:white;padding:22px;text-align:center}
 main{max-width:650px;margin:auto;padding:15px}
@@ -92,6 +93,18 @@ footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
 <button class="secondary" id="install" style="width:100%;margin-top:9px" hidden>INSTALAR APLICAÇÃO</button>
 <button class="secondary" id="clear" style="width:100%;margin-top:9px">LIMPAR REGISTOS</button>
 <p class="status" id="storage">Dados guardados no dispositivo.</p>
+</section>
+<section class="card" id="qlcard">
+<h2>05 · Ligação a outros dispositivos (QiLink)</h2>
+<p class="status" id="qlstatus">Sincronize registos diretamente entre os seus dispositivos, sem servidor de dados.</p>
+<button class="secondary" id="qlstart" style="width:100%">ATIVAR QILINK</button>
+<div id="qlpair" hidden>
+<p class="status">Aprove este dispositivo no QiLink com o código:</p>
+<p id="qlcode" style="font-size:26px;font-weight:bold;letter-spacing:3px;text-align:center;margin:8px 0"></p>
+<a id="qllink" target="_blank" rel="noopener" class="status">Abrir QiLink para aprovar</a>
+</div>
+<div id="qlpeers"></div>
+<button class="secondary" id="qlforget" style="width:100%;margin-top:9px" hidden>ESQUECER ESTE DISPOSITIVO</button>
 </section>
 </main>
 <footer>GPS & Medições · Aplicação de campo<br><button id="verbtn"></button><div id="log" hidden></div></footer>
@@ -282,6 +295,102 @@ if('serviceWorker' in navigator){
   }).catch(()=>{$('storage').textContent='Aplicação disponível, mas sem modo offline.'});
  });
 }
+
+/* ---------- QiLink: emparelhamento e sincronização entre dispositivos ---------- */
+const QL_APP='gps-medicoes',QL_SDK='https://qivolt.com/qilink/sdk.js',QL_FLAG='gps_medicoes_qilink';
+let qi=null,qiConn=null;
+function qlMsg(t){$('qlstatus').textContent=t}
+function loadSDK(){
+ return new Promise((res,rej)=>{
+  if(window.QiLink)return res();
+  const s=document.createElement('script');
+  s.src=QL_SDK;s.onload=res;s.onerror=()=>rej(new Error('Sem ligação ao QiLink (offline?).'));
+  document.head.appendChild(s);
+ });
+}
+function validRecord(r){
+ return r&&typeof r.id==='string'&&r.id.length<=64&&Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&
+  Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180&&Number.isFinite(r.value)&&
+  typeof r.description==='string'&&typeof r.unit==='string';
+}
+function cleanRecord(r){
+ const n=v=>Number.isFinite(v)?v:null,t=(v,m)=>String(v??'').slice(0,m);
+ return {id:r.id,project:t(r.project,200),operator:t(r.operator,200),lat:r.lat,lon:r.lon,
+  altitude:n(r.altitude),accuracy:n(r.accuracy),description:t(r.description,300),value:r.value,
+  unit:t(r.unit,10),notes:t(r.notes,2000),date:t(r.date,40),iso:t(r.iso,40)};
+}
+function mergeIncoming(list,from){
+ if(!Array.isArray(list))return;
+ const known=new Set(data.map(x=>x.id));
+ const fresh=list.filter(validRecord).map(cleanRecord).filter(r=>!known.has(r.id));
+ if(!fresh.length){qlMsg('Recebido de '+from+': nada de novo.');return}
+ if(!confirm('Receber '+fresh.length+' registo(s) novo(s) de "'+from+'"?'))return;
+ data=data.concat(fresh).sort((a,b)=>String(a.iso).localeCompare(String(b.iso)));
+ persist();render();
+ qlMsg('✓ '+fresh.length+' registo(s) recebido(s) de '+from+'.');
+}
+function bindConn(c){
+ qiConn=c;
+ c.on('message',m=>{
+  if(m&&m.type==='gps-records')mergeIncoming(m.records,c.peer.name);
+  else if(m&&m.type==='gps-request')c.send({type:'gps-records',records:data});
+ });
+ c.on('close',r=>{if(qiConn===c)qiConn=null;qlMsg(r||'Ligação terminada.');drawPeers(qi.peers)});
+}
+function drawPeers(peers){
+ const box=$('qlpeers');box.innerHTML='';
+ if(!peers||!peers.length){
+  const p=document.createElement('p');p.className='status';
+  p.textContent='Nenhum outro dispositivo nesta app. Ative o QiLink noutro dispositivo e aprove-o.';
+  box.appendChild(p);return;
+ }
+ peers.forEach(p=>{
+  const row=document.createElement('div');row.className='record';
+  const name=document.createElement('strong');
+  name.textContent=p.name+(p.online?' · online':' · offline');
+  row.appendChild(name);
+  const actions=document.createElement('div');actions.className='actions';
+  const mk=(label,fn)=>{const b=document.createElement('button');b.className='secondary';b.textContent=label;b.disabled=!p.online;b.onclick=fn;actions.appendChild(b)};
+  const open=async()=>{
+   qlMsg('A ligar a '+p.name+'…');
+   const c=await qi.connect(p.id);bindConn(c);qlMsg('✓ Ligado a '+p.name);return c;
+  };
+  mk('ENVIAR REGISTOS',async()=>{try{const c=await open();c.send({type:'gps-records',records:data});qlMsg('✓ '+data.length+' registo(s) enviado(s) a '+p.name+'.')}catch(e){qlMsg(e.message)}});
+  mk('PEDIR REGISTOS',async()=>{try{const c=await open();c.send({type:'gps-request'});qlMsg('Pedido enviado a '+p.name+'…')}catch(e){qlMsg(e.message)}});
+  row.appendChild(actions);box.appendChild(row);
+ });
+}
+async function startQiLink(){
+ $('qlstart').disabled=true;qlMsg('A iniciar…');
+ try{
+  await loadSDK();
+  qi=await QiLink.init({appId:QL_APP,name:$('operator').value.trim()||undefined});
+  localStorage.setItem(QL_FLAG,'1');
+  $('qlstart').hidden=true;$('qlforget').hidden=false;
+  qi.on('pairing',p=>{
+   $('qlpair').hidden=!p;
+   if(p){$('qlcode').textContent=p.code;$('qllink').href=p.url;qlMsg('Por emparelhar.')}
+  });
+  qi.on('ready',()=>{$('qlpair').hidden=true;qlMsg('✓ Emparelhado e ligado ao QiLink.')});
+  qi.on('peers',drawPeers);
+  qi.on('connection',c=>{bindConn(c);qlMsg('Ligação recebida de '+c.peer.name+'.')});
+  qi.on('revoked',()=>qlMsg('Este dispositivo foi revogado no QiLink. Volte a emparelhar.'));
+  qi.on('error',e=>qlMsg('QiLink: '+e.message));
+ }catch(e){
+  $('qlstart').disabled=false;
+  qlMsg(e.message+' Se a app não estiver registada no QiLink, peça ao administrador para registar "'+QL_APP+'" com a origem '+location.origin+'.');
+ }
+}
+$('qlstart').onclick=startQiLink;
+$('qlforget').onclick=async()=>{
+ if(!confirm('Esquecer este dispositivo? Terá de o emparelhar de novo.'))return;
+ if(qi)await qi.forget();
+ qi=null;qiConn=null;localStorage.removeItem(QL_FLAG);
+ $('qlstart').hidden=false;$('qlstart').disabled=false;$('qlforget').hidden=true;
+ $('qlpair').hidden=true;$('qlpeers').innerHTML='';
+ qlMsg('QiLink desativado neste dispositivo.');
+};
+if(localStorage.getItem(QL_FLAG)&&navigator.onLine)startQiLink();
 render();
 </script>
 </body>
