@@ -14,11 +14,14 @@ const FILES = [
 
 // Sem skipWaiting automático: a nova versão fica à espera até o utilizador aceitar.
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE).then(cache =>
-      cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))
-    )
-  );
+  event.waitUntil((async () => {
+    // Instalações antigas (cache "gps-medicoes-v1", sem aviso de atualização) nunca mostrariam o botão
+    // ATUALIZAR: nesse caso a versão nova assume logo, e fica ativa na próxima abertura.
+    const legacy = await caches.has('gps-medicoes-v1');
+    const cache = await caches.open(CACHE);
+    await cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' })));
+    if (legacy) self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
