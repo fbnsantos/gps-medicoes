@@ -100,7 +100,10 @@ footer{text-align:center;color:#71857c;font-size:12px;padding:20px}
 <section class="card" id="qlcard">
 <h2>05 · Ligação a outros dispositivos (QiLink)</h2>
 <p class="status" id="qlstatus">Sincronize registos diretamente entre os seus dispositivos, sem servidor de dados.</p>
-<button class="secondary" id="qlstart" style="width:100%">ATIVAR QILINK</button>
+<label for="qlname">Nome deste dispositivo</label>
+<input id="qlname" maxlength="60" placeholder="Ex.: Telemóvel do campo">
+<button class="secondary" id="qlsave" style="width:100%;margin-top:9px" hidden>GUARDAR NOME</button>
+<button class="secondary" id="qlstart" style="width:100%;margin-top:9px">ATIVAR QILINK</button>
 <div id="qlpair" hidden>
 <p class="status">Aprove este dispositivo no QiLink com o código:</p>
 <p id="qlcode" style="font-size:26px;font-weight:bold;letter-spacing:3px;text-align:center;margin:8px 0"></p>
@@ -315,6 +318,7 @@ if('serviceWorker' in navigator){
 }
 
 /* ---------- QiLink: emparelhamento e sincronização entre dispositivos ---------- */
+const QL_NAME='gps_medicoes_qlname';
 const QL_APP='gps-medicoes',QL_SDK='https://qivolt.com/qilink/sdk.js',QL_FLAG='gps_medicoes_qilink';
 let qi=null,qiConn=null;
 function qlMsg(t){$('qlstatus').textContent=t}
@@ -411,14 +415,16 @@ async function startQiLink(){
  $('qlstart').disabled=true;qlMsg('A iniciar…');
  try{
   await loadSDK();
-  qi=await QiLink.init({appId:QL_APP,name:$('operator').value.trim()||undefined});
+  const nm=$('qlname').value.trim();
+  if(nm)localStorage.setItem(QL_NAME,nm);
+  qi=await QiLink.init({appId:QL_APP,name:nm||$('operator').value.trim()||undefined});
   localStorage.setItem(QL_FLAG,'1');
   $('qlstart').hidden=true;$('qlforget').hidden=false;
   qi.on('pairing',p=>{
    $('qlpair').hidden=!p;
    if(p){$('qlcode').textContent=p.code;$('qllink').href=p.url;qlMsg('Por emparelhar.')}
   });
-  qi.on('ready',()=>{$('qlpair').hidden=true;qlMsg('✓ Emparelhado e ligado ao QiLink.')});
+  qi.on('ready',me=>{$('qlpair').hidden=true;$('qlsave').hidden=false;if(me&&me.name)$('qlname').value=me.name;qlMsg('✓ Emparelhado e ligado ao QiLink como "'+((me&&me.name)||'')+'".')});
   qi.on('peers',drawPeers);
   qi.on('connection',c=>{bindConn(c);const up=()=>qlMsg('✓ Ligado a '+c.peer.name+(c.relayed?' (via servidor, cifrado)':'')+'. À espera de dados…');if(c.state==='open')up();else{qlMsg('Pedido de ligação de '+c.peer.name+'… a estabelecer.');c.on('open',up)}});
   qi.on('revoked',()=>qlMsg('Este dispositivo foi revogado no QiLink. Volte a emparelhar.'));
@@ -428,12 +434,19 @@ async function startQiLink(){
   qlMsg(e.message+' Se a app não estiver registada no QiLink, peça ao administrador para registar "'+QL_APP+'" com a origem '+location.origin+'.');
  }
 }
+$('qlname').value=localStorage.getItem(QL_NAME)||'';
 $('qlstart').onclick=startQiLink;
+$('qlsave').onclick=async()=>{
+ const nm=$('qlname').value.trim();
+ if(!nm){qlMsg('Escreva um nome.');return}
+ try{await qi.rename(nm);localStorage.setItem(QL_NAME,nm);qlMsg('✓ Nome guardado: "'+nm+'". Os outros dispositivos veem-no em poucos segundos.')}
+ catch(e){qlMsg('Não foi possível mudar o nome: '+e.message+' (também pode mudá-lo em qivolt.com/qilink).')}
+};
 $('qlforget').onclick=async()=>{
  if(!confirm('Esquecer este dispositivo? Terá de o emparelhar de novo.'))return;
  if(qi)await qi.forget();
  qi=null;qiConn=null;localStorage.removeItem(QL_FLAG);
- $('qlstart').hidden=false;$('qlstart').disabled=false;$('qlforget').hidden=true;
+ $('qlstart').hidden=false;$('qlstart').disabled=false;$('qlforget').hidden=true;$('qlsave').hidden=true;
  $('qlpair').hidden=true;$('qlpeers').innerHTML='';
  qlMsg('QiLink desativado neste dispositivo.');
 };
