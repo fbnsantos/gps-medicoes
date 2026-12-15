@@ -371,7 +371,7 @@ function drawPeers(peers){
   const mk=(label,fn)=>{const b=document.createElement('button');b.className='secondary';b.textContent=label;b.disabled=!p.online;b.onclick=fn;actions.appendChild(b)};
   const open=async()=>{
    qlMsg('A ligar a '+p.name+'…');
-   const c=await qi.connect(p.id);bindConn(c);qlMsg('✓ Ligado a '+p.name);return c;
+   const c=await qi.connect(p.id);bindConn(c);qlMsg('✓ Ligado a '+p.name+(c.relayed?' (via servidor, cifrado)':''));return c;
   };
   mk('ENVIAR REGISTOS',async()=>{try{const c=await open();c.send({type:'gps-records',records:data});qlMsg('✓ '+data.length+' registo(s) enviado(s) a '+p.name+'.')}catch(e){qlMsg(e.message)}});
   mk('PEDIR REGISTOS',async()=>{try{const c=await open();c.send({type:'gps-request'});qlMsg('Pedido enviado a '+p.name+'…')}catch(e){qlMsg(e.message)}});

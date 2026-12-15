@@ -1,6 +1,9 @@
 /* Registo de versões. Para lançar uma atualização: acrescenta uma entrada
    NO TOPO de APP_CHANGELOG (a primeira é a versão atual) e faz deploy. */
 self.APP_CHANGELOG = [
+  { version: '1.2.1', date: '2026-12-15', changes: [
+    'QiLink: ligação por relay cifrado quando não há ligação direta'
+  ]},
   { version: '1.2.0', date: '2026-12-15', changes: [
     'QiLink: emparelhar dispositivos e sincronizar registos diretamente entre eles'
   ]},
