@@ -1,6 +1,9 @@
 /* Registo de versões. Para lançar uma atualização: acrescenta uma entrada
    NO TOPO de APP_CHANGELOG (a primeira é a versão atual) e faz deploy. */
 self.APP_CHANGELOG = [
+  { version: '1.2.6', date: '2026-12-15', changes: [
+    'QiLink: removido o botão GUARDAR NOME (o nome define-se ao emparelhar ou em qivolt.com/qilink)'
+  ]},
   { version: '1.2.5', date: '2026-12-15', changes: [
     'QiLink: correção ao guardar o nome do dispositivo'
   ]},
