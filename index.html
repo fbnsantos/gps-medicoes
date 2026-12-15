@@ -424,7 +424,9 @@ async function startQiLink(){
    $('qlpair').hidden=!p;
    if(p){$('qlcode').textContent=p.code;$('qllink').href=p.url;qlMsg('Por emparelhar.')}
   });
-  qi.on('ready',me=>{$('qlpair').hidden=true;$('qlsave').hidden=false;if(me&&me.name)$('qlname').value=me.name;qlMsg('✓ Emparelhado e ligado ao QiLink como "'+((me&&me.name)||'')+'".')});
+  const onReady=me=>{$('qlpair').hidden=true;$('qlsave').hidden=false;if(me&&me.name)$('qlname').value=me.name;qlMsg('✓ Emparelhado e ligado ao QiLink como "'+((me&&me.name)||'')+'".')};
+  qi.on('ready',onReady);
+  if(qi.status==='ready')onReady(qi.me); /* já ficou pronto antes de registarmos o evento */
   qi.on('peers',drawPeers);
   qi.on('connection',c=>{bindConn(c);const up=()=>qlMsg('✓ Ligado a '+c.peer.name+(c.relayed?' (via servidor, cifrado)':'')+'. À espera de dados…');if(c.state==='open')up();else{qlMsg('Pedido de ligação de '+c.peer.name+'… a estabelecer.');c.on('open',up)}});
   qi.on('revoked',()=>qlMsg('Este dispositivo foi revogado no QiLink. Volte a emparelhar.'));
@@ -439,6 +441,7 @@ $('qlstart').onclick=startQiLink;
 $('qlsave').onclick=async()=>{
  const nm=$('qlname').value.trim();
  if(!nm){qlMsg('Escreva um nome.');return}
+ if(!qi||!qi.device){qlMsg('O QiLink ainda não está ligado neste dispositivo. Toque em ATIVAR QILINK e aguarde a ligação.');return}
  try{await qi.rename(nm);localStorage.setItem(QL_NAME,nm);qlMsg('✓ Nome guardado: "'+nm+'". Os outros dispositivos veem-no em poucos segundos.')}
  catch(e){qlMsg('Não foi possível mudar o nome: '+e.message+' (também pode mudá-lo em qivolt.com/qilink).')}
 };
